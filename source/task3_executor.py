@@ -1,5 +1,10 @@
 
 from pathlib import Path
+import json
+import subprocess
+import zipfile
+import tempfile
+import pandas as pd
 
 
 def read_comparison_files(element_file, requirement_file):
@@ -56,8 +61,13 @@ CIS_HADOLINT_MAPPINGS = {
     "root user": "DL3002",
     "use a user": "DL3002",
     "user for the container": "DL3002",
+    "container user": "DL3002",
     "healthcheck": "DL3057",
     "health check": "DL3057",
+    "copy instead of add": "DL3020",
+    "copy is used instead of add": "DL3020",
+    "update instructions are not used alone": "DL3009",
+    "apt-get update": "DL3009",
 }
 
 
@@ -78,6 +88,7 @@ def map_hadolint_rules(element_text, requirement_text, output_file):
     no_difference_messages = {
         "no differences found",
         "no differences in regards to element names",
+        "no differences in regards to element requirements",
         "no differences in regards to requirements",
         "no differences in regard to element names",
         "no differences in regard to requirements",
@@ -134,6 +145,78 @@ REPORT_COLUMNS = [
     "COUNT",
 ]
 
+def execute_hadolint_zip(zip_path, rules_file):
+    """
+    Read the mapped rules file, extract Dockerfiles,
+    and execute Hadolint.
+    """
+
+    zip_path = Path(zip_path)
+    rules_file = Path(rules_file)
+
+    if not zip_path.is_file():
+        raise FileNotFoundError(zip_path)
+
+    if not zipfile.is_zipfile(zip_path):
+        raise ValueError("Invalid ZIP file.")
+
+    rules_text = rules_file.read_text(
+        encoding="utf-8"
+    ).strip()
+
+    if rules_text == "NO DIFFERENCES FOUND":
+        mapped_rules = None
+
+    elif rules_text == "NO MAPPING FOUND":
+        return pd.DataFrame(columns=REPORT_COLUMNS)
+
+    else:
+        mapped_rules = rules_text.splitlines()
+
+        if not mapped_rules or not all(
+            re.fullmatch(r"(DL|SC)\d{4}", rule)
+            for rule in mapped_rules
+        ):
+            raise ValueError("Invalid mapped rules file.")
+
+    with tempfile.TemporaryDirectory() as temp_dir:
+        root = Path(temp_dir).resolve()
+
+        with zipfile.ZipFile(zip_path, "r") as archive:
+            for member in archive.infolist():
+                destination = (root / member.filename).resolve()
+
+                if not destination.is_relative_to(root):
+                    raise ValueError("Unsafe ZIP file path.")
+
+            archive.extractall(root)
+
+        dockerfiles = sorted(
+            path for path in root.rglob("*")
+            if path.is_file()
+            and (
+                path.name.lower().startswith("dockerfile")
+                or path.suffix.lower() == ".dockerfile"
+            )
+            and "__MACOSX" not in path.parts
+        )
+
+        if not dockerfiles:
+            raise ValueError("No Dockerfiles found in ZIP.")
+
+        df = execute_hadolint(dockerfiles, mapped_rules)
+
+        df["FilePath"] = df["FilePath"].apply(
+            lambda path: str(Path(path).relative_to(root))
+        )
+
+        return df
+
+
+
+
+
+
 
 def execute_hadolint(dockerfile_paths, mapped_rules=None):
     """
@@ -161,12 +244,20 @@ def execute_hadolint(dockerfile_paths, mapped_rules=None):
                 f"Dockerfile not found: {dockerfile}"
             )
 
-        result = subprocess.run(
-            ["hadolint", "--format", "json", str(dockerfile)],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
+    command = ["hadolint", "--format", "json"]
+
+    # Enable the optional health-check rule when needed.
+    if mapped_rules is None or not mapped_rules or "DL3057" in mapped_rules:
+        command.extend(["--info", "DL3057"])
+
+    command.append(str(dockerfile))
+
+    result = subprocess.run(
+        command,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
 
         # Hadolint may return 1 when lint violations are found.
         if result.returncode not in (0, 1):

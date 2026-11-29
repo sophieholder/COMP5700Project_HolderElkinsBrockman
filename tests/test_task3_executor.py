@@ -41,14 +41,13 @@ def test_no_differences(tmp_path):
     output_file = tmp_path / "mapped_rules.txt"
 
     rules = map_hadolint_rules(
-        "NO DIFFERENCES FOUND",
-        "NO DIFFERENCES FOUND",
+        "NO DIFFERENCES IN REGARDS TO ELEMENT NAMES",
+        "NO DIFFERENCES IN REGARDS TO ELEMENT REQUIREMENTS",
         output_file
     )
 
     assert rules == []
     assert output_file.read_text().strip() == "NO DIFFERENCES FOUND"
-
 
 def test_valid_hadolint_mapping(tmp_path):
     output_file = tmp_path / "mapped_rules.txt"
