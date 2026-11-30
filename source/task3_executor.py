@@ -1,4 +1,4 @@
-
+from collections import Counter
 from pathlib import Path
 import json
 import subprocess
@@ -65,8 +65,9 @@ CIS_HADOLINT_MAPPINGS = {
     "health check": "DL3057",
     "copy instead of add": "DL3020",
     "copy is used instead of add": "DL3020",
-    "update instructions are not used alone": "DL3009",
-    "apt-get update": "DL3009",
+    "secrets are not stored": "DL3064",
+    "sensitive data": "DL3064",
+    "apt lists": "DL3009",
 }
 
 
@@ -247,7 +248,7 @@ def execute_hadolint(
 
     dockerfile_paths = list(dockerfile_paths)
     selected_rules = set(mapped_rules or [])
-    findings = []
+    findings = Counter()
 
     command = ["hadolint", "--format", "json"]
 
@@ -290,11 +291,13 @@ def execute_hadolint(
             if selected_rules and rule_id not in selected_rules:
                 continue
 
-            findings.append({
-                "FilePath": violation["file"],
-                "DefaultSeverity": violation["level"],
-                "RULEID": rule_id,
-            })
+            key = (
+                violation["file"],
+                violation["level"],
+                rule_id
+            )
+
+            findings[key] += 1
 
         processed = min(start + batch_size, total_files)
 
@@ -307,18 +310,16 @@ def execute_hadolint(
     if not findings:
         return pd.DataFrame(columns=REPORT_COLUMNS)
 
-    df = pd.DataFrame(findings)
-
-    df = (
-        df.groupby(
-            ["FilePath", "DefaultSeverity", "RULEID"],
-            as_index=False
-        )
-        .size()
-        .rename(columns={"size": "COUNT"})
+    df = pd.DataFrame(
+        (
+            (file_path, severity, rule_id, count)
+            for (file_path, severity, rule_id)
+            , count in findings.items()
+        ),
+        columns=REPORT_COLUMNS
     )
 
-    return df[REPORT_COLUMNS]
+    return df
 
 
 

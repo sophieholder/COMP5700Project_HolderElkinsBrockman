@@ -207,3 +207,33 @@ def test_zip_all_rules(tmp_path):
     assert "DL3007" in df["RULEID"].values
     assert "DL3009" in df["RULEID"].values
     assert "DL3057" in df["RULEID"].values
+
+
+@pytest.mark.skipif(
+    shutil.which("hadolint") is None,
+    reason="Hadolint is not installed"
+)
+def test_multiple_batches(tmp_path):
+
+    dockerfiles = []
+
+    for i in range(5):
+        path = tmp_path / f"Dockerfile{i}"
+
+        path.write_text(
+            "FROM ubuntu:22.04\nUSER root\n",
+            encoding="utf-8"
+        )
+
+        dockerfiles.append(path)
+
+    df = execute_hadolint(
+        dockerfiles,
+        mapped_rules=["DL3002"],
+        batch_size=2
+    )
+
+    assert len(df) == 5
+    assert df["COUNT"].sum() == 5
+    assert df["FilePath"].nunique() == 5
+    assert set(df["RULEID"]) == {"DL3002"}

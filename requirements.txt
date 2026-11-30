@@ -1,5 +1,5 @@
 pypdf==7.1.0
-PyYAML==6.0.3
+PyYAML==6.0.4
 pandas==3.1.1
 transformers==5.23.0
 torch==2.15.0
