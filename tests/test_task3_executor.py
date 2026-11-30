@@ -237,3 +237,41 @@ def test_multiple_batches(tmp_path):
     assert df["COUNT"].sum() == 5
     assert df["FilePath"].nunique() == 5
     assert set(df["RULEID"]) == {"DL3002"}
+
+from unittest.mock import patch
+from subprocess import CompletedProcess
+from source.task3_executor import run_hadolint_batch
+
+
+def test_hadolint_batch_failure(caplog):
+
+    def fake_hadolint(command, **kwargs):
+
+        if "bad.Dockerfile" in command:
+            return CompletedProcess(
+                command,
+                1,
+                stdout="",
+                stderr="Simulated Hadolint crash"
+            )
+
+        return CompletedProcess(
+            command,
+            0,
+            stdout="[]",
+            stderr=""
+        )
+
+    with patch(
+        "source.task3_executor.subprocess.run",
+        side_effect=fake_hadolint
+    ) as mock_run:
+
+        results = run_hadolint_batch(
+            ["hadolint", "--format", "json"],
+            ["good.Dockerfile", "bad.Dockerfile"]
+        )
+
+    assert results == []
+    assert mock_run.call_count == 3
+    assert "bad.Dockerfile" in caplog.text

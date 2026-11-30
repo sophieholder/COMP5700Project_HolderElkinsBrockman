@@ -5,6 +5,7 @@ import subprocess
 import zipfile
 import tempfile
 import pandas as pd
+import logging
 
 
 def read_comparison_files(element_file, requirement_file):
@@ -231,6 +232,65 @@ def execute_hadolint_zip(zip_path, rules_file):
 
         return df
 
+
+def run_hadolint_batch(command, batch):
+    """
+    Run Hadolint on a batch of Dockerfiles.
+
+    If the batch fails, retry smaller batches
+    to isolate problematic Dockerfiles.
+    """
+
+    batch_command = command + [
+        str(path) for path in batch
+    ]
+
+    result = subprocess.run(
+        batch_command,
+        capture_output=True,
+        text=True,
+        check=False
+    )
+
+    try:
+        if result.returncode not in (0, 1):
+            raise ValueError(
+                f"Exit code: {result.returncode}"
+            )
+
+        violations = json.loads(result.stdout)
+
+        if not isinstance(violations, list):
+            raise ValueError("Unexpected JSON format")
+
+        return violations
+
+    except (ValueError, json.JSONDecodeError) as exc:
+
+        if len(batch) > 1:
+            midpoint = len(batch) // 2
+
+            return (
+                run_hadolint_batch(
+                    command, batch[:midpoint]
+                )
+                + run_hadolint_batch(
+                    command, batch[midpoint:]
+                )
+            )
+
+        logging.error(
+            "Failed Dockerfile: %s | Error: %s | "
+            "Return code: %s | stderr: %s | stdout: %s",
+            batch[0],
+            exc,
+            result.returncode,
+            result.stderr[:1000],
+            result.stdout[:1000]
+        )
+
+        return []    
+
 def execute_hadolint(
     dockerfile_paths,
     mapped_rules=None,
@@ -261,28 +321,10 @@ def execute_hadolint(
 
         batch = dockerfile_paths[start:start + batch_size]
 
-        batch_command = command + [
-            str(path) for path in batch
-        ]
-
-        result = subprocess.run(
-            batch_command,
-            capture_output=True,
-            text=True,
-            check=False,
+        violations = run_hadolint_batch(
+            command,
+            batch
         )
-
-        if result.returncode not in (0, 1):
-            raise RuntimeError(
-                f"Hadolint failed: {result.stderr}"
-            )
-
-        try:
-            violations = json.loads(result.stdout)
-        except json.JSONDecodeError as exc:
-            raise RuntimeError(
-                "Invalid Hadolint JSON output."
-            ) from exc
 
         for violation in violations:
 
