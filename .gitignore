@@ -17,3 +17,6 @@ dist/
 
 # Generated reports
 outputs/
+# Local testing data
+/mock_inputs/
+/dockerfiles.zip
