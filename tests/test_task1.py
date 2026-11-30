@@ -7,7 +7,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from src.task1 import (
+from source.task1 import (
     InputValidationError,
     build_chain_of_thought_prompt,
     build_few_shot_prompt,
@@ -99,7 +99,7 @@ def test_extract_pdf_text(tmp_path):
 
 # Bonus: summary-table parsing (wrapped titles, checkbox glyphs, TOC line, noise)
 def test_parse_summary_table():
-    from src.task1 import format_recommendations, parse_summary_table
+    from source.task1 import format_recommendations, parse_summary_table
 
     sample = (
         "Appendix: Summary Table.......................... 254\n"  # table-of-contents line

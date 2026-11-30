@@ -152,7 +152,7 @@ def chunk_text(text: str, chunk_size: int = 6000, overlap: int = 300) -> list[st
 # --------------------------------------------------------------------------
 
 _ENTRY_START = re.compile(r"^(\d+(?:\.\d+){0,2})\s+(\S.*)$")
-_STATUS_END = re.compile(r"(Automated|Manual)\s*$")
+_STATUS_END = re.compile(r"\(?(Automated|Manual)\)?\s*$")
 _NOISE = re.compile(
     r"^(Page \d+|Internal Only.*|CIS Docker Benchmark.*|CIS Benchmark\s+Recommendation Set.*"
     r"|Correctly|Yes\s+No|(?:[o○☐]\s*){2}|Appendix:.*|v\d+\.\d+\.\d+.*)$"
@@ -167,24 +167,50 @@ _CHECKBOX_TAIL = re.compile(r"(?:\s*[○☐]){1,2}\s*$")
 
 
 def _summary_table_lines(text: str) -> list[str]:
-    """Return the lines of the real 'Appendix: Summary Table' section."""
+    """Return the lines of the real Appendix: Summary Table."""
+
     lines = []
+
     for ln in text.splitlines():
-        ln = _CHECKBOX_TAIL.sub("", ln.rstrip("\r")).strip()
-        # plain-ASCII variant: "... (Manual) o o"
-        ln = re.sub(r"((?:Automated|Manual))\s+o\s+o$", r"\1", ln)
-        lines.append(ln)
-    # The heading also appears in the table of contents (followed by dots and
-    # a page number); the real section heading stands alone on its line.
-    starts = [i for i, ln in enumerate(lines) if ln == "Appendix: Summary Table"]
+
+        ln = ln.strip()
+
+        # Remove trailing checkbox markers.
+        ln = re.sub(
+            r"(?:\s*[○☐\uf06f]){1,2}\s*$",
+            "",
+            ln
+        )
+
+        # Remove ASCII checkbox markers after recommendation status.
+        ln = re.sub(
+            r"((?:Automated|Manual)\)?)\s+o\s+o\s*$",
+            r"\1",
+            ln
+        )
+
+        # Remove standalone checkbox markers.
+        if re.fullmatch(r"(?:[o○☐\uf06f]\s*){2}", ln):
+            continue
+
+        lines.append(ln.strip())
+
+    starts = [
+        i for i, ln in enumerate(lines)
+        if ln == "Appendix: Summary Table"
+    ]
+
     if not starts:
         return []
+
     start = starts[-1] + 1
     end = len(lines)
+
     for j in range(start, len(lines)):
         if lines[j].startswith("Appendix:") and "...." not in lines[j]:
             end = j
             break
+
     return lines[start:end]
 
 
