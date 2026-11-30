@@ -154,4 +154,12 @@ bash run_comparisons.sh
 
 - Two Dockerfiles consistently triggered an internal Hadolint 2.15.1 exception associated with rule DL3000. Recursive batch recovery isolated these files, recorded the failures, and allowed the remaining 397,565 files to be analyzed during each comparison.
 - Gemma occasionally generated invalid YAML. The extractor continued using valid responses from the other prompting techniques when available.
-- Gemma may paraphrase, omit, duplicate,
+- Gemma may paraphrase, omit, duplicate,or incorrectly classify requirements. Consequently, generated differences and rule mappings are not guaranteed to capture every actual change between benchmark documents.
+- Exact normalized requirement matching yielded 66 of 117 source requirements for v0 and 54 of 117 for v1. This diagnostic does not account for semantically equivalent paraphrases.
+- Temporary Hugging Face connectivity failures were handled using the locally cached model.
+- The packaged executable is platform-specific and was tested on Apple Silicon macOS.
+- Hadolint analysis is limited to static Dockerfile inspection and does not independently verify every runtime or host-level CIS security requirement.
+
+Additional executor implementation details are available in TASK3.md. Prompting techniques are documented in PROMPT.md.
+
+The original input documents, Dockerfile dataset, model weights, and generated benchmark outputs are maintained locally and excluded from the public source repository.
