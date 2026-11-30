@@ -185,24 +185,39 @@ def execute_hadolint_zip(zip_path, rules_file):
     with tempfile.TemporaryDirectory() as temp_dir:
         root = Path(temp_dir).resolve()
 
+        dockerfiles = []
+
         with zipfile.ZipFile(zip_path, "r") as archive:
+
             for member in archive.infolist():
+
+                member_path = Path(member.filename)
+
+                if member.is_dir():
+                    continue
+
+                if "__MACOSX" in member_path.parts:
+                    continue
+
+                if member_path.name.startswith("._"):
+                    continue
+
+                if not (
+                    member_path.name.lower().startswith("dockerfile")
+                    or member_path.suffix.lower() == ".dockerfile"
+                ):
+                    continue
+
                 destination = (root / member.filename).resolve()
 
                 if not destination.is_relative_to(root):
                     raise ValueError("Unsafe ZIP file path.")
 
-            archive.extractall(root)
+                archive.extract(member, root)
 
-        dockerfiles = sorted(
-            path for path in root.rglob("*")
-            if path.is_file()
-            and (
-                path.name.lower().startswith("dockerfile")
-                or path.suffix.lower() == ".dockerfile"
-            )
-            and "__MACOSX" not in path.parts
-        )
+                dockerfiles.append(destination)
+
+        dockerfiles = sorted(dockerfiles)
 
         if not dockerfiles:
             raise ValueError("No Dockerfiles found in ZIP.")
@@ -215,70 +230,79 @@ def execute_hadolint_zip(zip_path, rules_file):
 
         return df
 
-
-
-
-
-
-
-def execute_hadolint(dockerfile_paths, mapped_rules=None):
+def execute_hadolint(
+    dockerfile_paths,
+    mapped_rules=None,
+    batch_size=250
+):
     """
     Task 3 - Function 3
 
-    Run Hadolint against Dockerfiles and return a pandas
-    DataFrame summarizing the findings.
-
-    Args:
-        dockerfile_paths: List of Dockerfile paths.
-        mapped_rules: List of rule IDs to include.
-            None or an empty list means include all rules.
-
-    Returns:
-        DataFrame with FilePath, DefaultSeverity, RULEID, COUNT.
+    Run Hadolint against Dockerfiles in batches
+    and return a DataFrame summarizing the findings.
     """
 
+    if batch_size < 1:
+        raise ValueError("Batch size must be positive.")
+
+    dockerfile_paths = list(dockerfile_paths)
+    selected_rules = set(mapped_rules or [])
     findings = []
 
-    for dockerfile in dockerfile_paths:
-        command = ["hadolint", "--format", "json"]
+    command = ["hadolint", "--format", "json"]
 
-        # Enable the optional health-check rule when needed.
-        if mapped_rules is None or not mapped_rules or "DL3057" in mapped_rules:
-            command.extend(["--info", "DL3057"])
+    if not selected_rules or "DL3057" in selected_rules:
+        command.extend(["--info", "DL3057"])
 
-        command.append(str(dockerfile))
+    total_files = len(dockerfile_paths)
+
+    for start in range(0, total_files, batch_size):
+
+        batch = dockerfile_paths[start:start + batch_size]
+
+        batch_command = command + [
+            str(path) for path in batch
+        ]
 
         result = subprocess.run(
-            command,
+            batch_command,
             capture_output=True,
             text=True,
             check=False,
         )
 
-        # Hadolint may return 1 when lint violations are found.
         if result.returncode not in (0, 1):
             raise RuntimeError(
-                f"Hadolint failed for {dockerfile}: {result.stderr}"
+                f"Hadolint failed: {result.stderr}"
             )
 
         try:
-            violations = json.loads(result.stdout or "[]")
+            violations = json.loads(result.stdout)
         except json.JSONDecodeError as exc:
             raise RuntimeError(
-                f"Invalid Hadolint JSON output for {dockerfile}"
+                "Invalid Hadolint JSON output."
             ) from exc
 
         for violation in violations:
+
             rule_id = violation["code"]
 
-            if mapped_rules and rule_id not in mapped_rules:
+            if selected_rules and rule_id not in selected_rules:
                 continue
 
             findings.append({
-                "FilePath": str(dockerfile),
+                "FilePath": violation["file"],
                 "DefaultSeverity": violation["level"],
                 "RULEID": rule_id,
             })
+
+        processed = min(start + batch_size, total_files)
+
+        if total_files > batch_size:
+            print(
+                f"Processed {processed:,}/{total_files:,} Dockerfiles",
+                flush=True
+            )
 
     if not findings:
         return pd.DataFrame(columns=REPORT_COLUMNS)
