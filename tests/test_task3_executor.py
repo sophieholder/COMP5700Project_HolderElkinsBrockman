@@ -141,3 +141,69 @@ def test_export_hadolint_csv(tmp_path):
 
     assert loaded_df.loc[0, "RULEID"] == "DL3009"
     assert loaded_df.loc[0, "COUNT"] == 1
+
+import zipfile
+
+from source.task3_executor import execute_hadolint_zip
+
+
+@pytest.mark.skipif(
+    shutil.which("hadolint") is None,
+    reason="Hadolint is not installed"
+)
+def test_zip_selected_rules(tmp_path):
+    zip_path = tmp_path / "dockerfiles.zip"
+    rules_file = tmp_path / "mapped_rules.txt"
+
+    with zipfile.ZipFile(zip_path, "w") as archive:
+        archive.writestr(
+            "Dockerfile",
+            "FROM ubuntu:latest\n"
+            "USER root\n"
+            "RUN apt-get update\n"
+        )
+
+    rules_file.write_text(
+        "DL3002\nDL3057\n",
+        encoding="utf-8"
+    )
+
+    df = execute_hadolint_zip(zip_path, rules_file)
+
+    assert set(df["RULEID"]) == {"DL3002", "DL3057"}
+
+    assert list(df.columns) == [
+        "FilePath",
+        "DefaultSeverity",
+        "RULEID",
+        "COUNT"
+    ]
+
+
+@pytest.mark.skipif(
+    shutil.which("hadolint") is None,
+    reason="Hadolint is not installed"
+)
+def test_zip_all_rules(tmp_path):
+    zip_path = tmp_path / "dockerfiles.zip"
+    rules_file = tmp_path / "mapped_rules.txt"
+
+    with zipfile.ZipFile(zip_path, "w") as archive:
+        archive.writestr(
+            "Dockerfile",
+            "FROM ubuntu:latest\n"
+            "USER root\n"
+            "RUN apt-get update\n"
+        )
+
+    rules_file.write_text(
+        "NO DIFFERENCES FOUND\n",
+        encoding="utf-8"
+    )
+
+    df = execute_hadolint_zip(zip_path, rules_file)
+
+    assert "DL3002" in df["RULEID"].values
+    assert "DL3007" in df["RULEID"].values
+    assert "DL3009" in df["RULEID"].values
+    assert "DL3057" in df["RULEID"].values

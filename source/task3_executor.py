@@ -58,7 +58,6 @@ import re
 CIS_HADOLINT_MAPPINGS = {
     "non-root user": "DL3002",
     "non root user": "DL3002",
-    "root user": "DL3002",
     "use a user": "DL3002",
     "user for the container": "DL3002",
     "container user": "DL3002",
@@ -114,9 +113,13 @@ def map_hadolint_rules(element_text, requirement_text, output_file):
     else:
         mapped_rules = set()
 
-        for phrase, rule_id in CIS_HADOLINT_MAPPINGS.items():
-            if phrase in normalized_text:
-                mapped_rules.add(rule_id)
+        for line in normalized_text.splitlines():
+            for phrase, rule_id in CIS_HADOLINT_MAPPINGS.items():
+                if phrase in line:
+                    if rule_id == "DL3002" and "docker daemon" in line:
+                        continue
+
+                    mapped_rules.add(rule_id)        
 
         mapped_rules = sorted(mapped_rules)
 
@@ -237,27 +240,20 @@ def execute_hadolint(dockerfile_paths, mapped_rules=None):
     findings = []
 
     for dockerfile in dockerfile_paths:
-        dockerfile = Path(dockerfile)
+        command = ["hadolint", "--format", "json"]
 
-        if not dockerfile.is_file():
-            raise FileNotFoundError(
-                f"Dockerfile not found: {dockerfile}"
-            )
+        # Enable the optional health-check rule when needed.
+        if mapped_rules is None or not mapped_rules or "DL3057" in mapped_rules:
+            command.extend(["--info", "DL3057"])
 
-    command = ["hadolint", "--format", "json"]
+        command.append(str(dockerfile))
 
-    # Enable the optional health-check rule when needed.
-    if mapped_rules is None or not mapped_rules or "DL3057" in mapped_rules:
-        command.extend(["--info", "DL3057"])
-
-    command.append(str(dockerfile))
-
-    result = subprocess.run(
-        command,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+        result = subprocess.run(
+            command,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
 
         # Hadolint may return 1 when lint violations are found.
         if result.returncode not in (0, 1):
