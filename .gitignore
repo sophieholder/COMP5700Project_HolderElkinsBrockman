@@ -20,3 +20,9 @@ outputs/
 # Local testing data
 /mock_inputs/
 /dockerfiles.zip
+
+# Local inputs and generated outputs
+/input/
+/outputs/
+/build/
+/dist/

@@ -503,14 +503,20 @@ def _load_gemma_model():
     import torch
     from transformers import pipeline
 
-    device = 0 if torch.cuda.is_available() else -1
+    if torch.cuda.is_available():
+        device = "cuda:0"
+    elif torch.backends.mps.is_available():
+        device = "mps"
+    else:
+        device = "cpu"
+
+    print(f"Gemma device: {device}", flush=True)
 
     return pipeline(
         "text-generation",
         model=GEMMA_MODEL_NAME,
         device=device
     )
-
 
 def _run_gemma_prompt(generator, prompt):
     """Run a constructed prompt through Gemma-3-1B."""
