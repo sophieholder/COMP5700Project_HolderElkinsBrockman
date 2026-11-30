@@ -468,12 +468,323 @@ def build_chain_of_thought_prompt(
 # FUNCTION 5: KDE EXTRACTION WITH GEMMA-3-1B  (teammate: add code here)
 # ==========================================================================
 
-# TODO
+GEMMA_MODEL_NAME = "google/gemma-3-1b-it"
 
+
+def _load_gemma_model():
+    """Load the Gemma-3-1B text generation model."""
+
+    import torch
+    from transformers import pipeline
+
+    device = 0 if torch.cuda.is_available() else -1
+
+    return pipeline(
+        "text-generation",
+        model=GEMMA_MODEL_NAME,
+        device=device
+    )
+
+
+def _run_gemma_prompt(generator, prompt):
+    """Run a constructed prompt through Gemma-3-1B."""
+
+    messages = [
+        {
+            "role": "user",
+            "content": prompt
+        }
+    ]
+
+    response = generator(
+        messages,
+        max_new_tokens=2048,
+        do_sample=False
+    )
+
+    generated_text = response[0]["generated_text"]
+
+    if isinstance(generated_text, list):
+        return generated_text[-1]["content"].strip()
+
+    return generated_text.strip()
+
+
+def _parse_gemma_output(output):
+    """Convert Gemma's generated YAML into a KDE dictionary."""
+
+    import yaml
+
+    text = output.strip()
+
+    if "FINAL YAML" in text:
+        text = text.split("FINAL YAML", 1)[1]
+        text = text.lstrip(" \n:#")
+
+    fenced = re.search(
+        r"```(?:yaml|yml)?\s*(.*?)```",
+        text,
+        re.DOTALL | re.IGNORECASE
+    )
+
+    if fenced:
+        text = fenced.group(1).strip()
+
+    try:
+        data = yaml.safe_load(text)
+    except yaml.YAMLError as exc:
+        raise ValueError("Gemma returned invalid YAML.") from exc
+
+    if not isinstance(data, dict) or not data:
+        raise ValueError("Gemma did not return a KDE dictionary.")
+
+    for element in data.values():
+        if not isinstance(element, dict):
+            raise ValueError("Invalid KDE structure.")
+
+        if not isinstance(element.get("name"), str):
+            raise ValueError("Invalid KDE name.")
+
+        requirements = element.get("requirements")
+
+        if not isinstance(requirements, list):
+            raise ValueError("Invalid KDE requirements.")
+
+        if not all(isinstance(req, str) for req in requirements):
+            raise ValueError("Requirements must be strings.")
+
+    return data
+
+
+def extract_kdes_with_gemma(doc1, doc2, output_dir="outputs"):
+    """
+    Task 1 - Function 5
+
+    Run zero-shot, few-shot, and chain-of-thought prompts
+    through Gemma-3-1B to extract KDEs and requirements.
+
+    Args:
+        doc1: Path to the first PDF document.
+        doc2: Path to the second PDF document.
+        output_dir: Directory for generated YAML files.
+
+    Returns:
+        A tuple containing both YAML file paths and
+        a list of LLM output records.
+    """
+
+    import yaml
+
+    path1, path2 = validate_input_documents(doc1, doc2)
+
+    output_dir = Path(output_dir)
+
+    output_dir.mkdir(
+        parents=True,
+        exist_ok=True
+    )
+
+    generator = _load_gemma_model()
+
+    prompt_builders = {
+        "Zero-Shot": build_zero_shot_prompt,
+        "Few-Shot": build_few_shot_prompt,
+        "Chain-of-Thought": build_chain_of_thought_prompt
+    }
+
+    llm_outputs = []
+    processed_documents = {}
+
+    def process_document(pdf_path):
+
+        if pdf_path in processed_documents:
+            return processed_documents[pdf_path]
+
+        text = extract_pdf_text(pdf_path)
+
+        if not text.strip():
+            raise ValueError(
+                f"No text extracted from {pdf_path}"
+            )
+
+        summary_lines = _summary_table_lines(text)
+
+        if summary_lines:
+            summary_text = "\n".join(
+                line for line in summary_lines
+                if line.strip() != "\uf06f \uf06f"
+            )
+
+            excerpts = chunk_text(
+                summary_text,
+                chunk_size=2500,
+                overlap=300
+            )
+        else:
+            excerpts = chunk_text(
+                text,
+                chunk_size=2500,
+                overlap=300
+            )
+
+        print(
+            f"Processing {pdf_path.name}: "
+            f"{len(excerpts)} excerpts",
+            flush=True
+        )
+
+        merged_elements = {}
+
+        for excerpt_number, excerpt in enumerate(
+            excerpts,
+            start=1
+        ):
+
+            valid_response = False
+
+            for prompt_type, builder in prompt_builders.items():
+
+                print(
+                    f"Excerpt {excerpt_number}/{len(excerpts)}: "
+                    f"Running {prompt_type} prompt...",
+                    flush=True
+                )
+
+                prompt = builder(
+                    excerpt,
+                    excerpt,
+                    pdf_path.stem,
+                    pdf_path.stem
+                )
+
+                output = _run_gemma_prompt(
+                    generator,
+                    prompt
+                )
+
+                llm_outputs.append({
+                    "llm_name": GEMMA_MODEL_NAME,
+                    "prompt_used": prompt,
+                    "prompt_type": prompt_type,
+                    "llm_output": output
+                })
+
+                try:
+                    data = _parse_gemma_output(output)
+                except ValueError:
+                    print(
+                        f"{prompt_type} returned invalid YAML.",
+                        flush=True
+                    )
+                    continue
+
+                valid_response = True
+
+                for element in data.values():
+
+                    name = element["name"].strip()
+
+                    requirements = merged_elements.setdefault(
+                        name,
+                        set()
+                    )
+
+                    for requirement in element["requirements"]:
+                        requirements.add(requirement.strip())
+
+                print(
+                    f"{prompt_type} completed successfully.",
+                    flush=True
+                )
+
+            if not valid_response:
+                raise ValueError(
+                    f"All prompts returned invalid YAML for "
+                    f"an excerpt of {pdf_path.name}"
+                )
+
+        if not merged_elements:
+            raise ValueError(
+                f"No KDEs extracted from {pdf_path.name}"
+            )
+
+        kde_dictionary = {
+            f"element{index}": {
+                "name": name,
+                "requirements": sorted(requirements)
+            }
+            for index, (name, requirements) in enumerate(
+                sorted(merged_elements.items()),
+                start=1
+            )
+        }
+
+        yaml_path = output_dir / f"{pdf_path.stem}-kdes.yaml"
+
+        with yaml_path.open("w", encoding="utf-8") as file:
+            yaml.safe_dump(
+                kde_dictionary,
+                file,
+                sort_keys=False,
+                allow_unicode=True
+            )
+
+        processed_documents[pdf_path] = yaml_path
+
+        print(
+            f"Generated {yaml_path}",
+            flush=True
+        )
+
+        return yaml_path
+
+    yaml_file1 = process_document(path1)
+    yaml_file2 = process_document(path2)
+
+    return yaml_file1, yaml_file2, llm_outputs
 
 # ==========================================================================
 # FUNCTION 6: DUMP LLM OUTPUT TO TEXT FILE  (teammate: add code here)
 # ==========================================================================
 
-# TODO
+def dump_llm_outputs(llm_outputs, output_file="outputs/llm_outputs.txt"):
+    """
+    Task 1 - Function 6
+
+    Collect and write all LLM outputs to a text file.
+
+    Args:
+        llm_outputs: List of LLM output records from Function 5.
+        output_file: Destination text file path.
+
+    Returns:
+        Path to the generated text file.
+    """
+
+    output_path = Path(output_file)
+
+    output_path.parent.mkdir(
+        parents=True,
+        exist_ok=True
+    )
+
+    with output_path.open("w", encoding="utf-8") as file:
+
+        for record in llm_outputs:
+
+            file.write("*LLM Name*\n")
+            file.write(record["llm_name"] + "\n\n")
+
+            file.write("*Prompt Used*\n")
+            file.write(record["prompt_used"] + "\n\n")
+
+            file.write("*Prompt Type*\n")
+            file.write(record["prompt_type"] + "\n\n")
+
+            file.write("*LLM Output*\n")
+            file.write(record["llm_output"] + "\n\n")
+
+            file.write("=" * 70 + "\n\n")
+
+    return output_path
 
