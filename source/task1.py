@@ -771,7 +771,13 @@ def extract_kdes_with_gemma(doc1, doc2, output_dir="outputs"):
         return yaml_path
 
     yaml_file1 = process_document(path1)
-    yaml_file2 = process_document(path2)
+
+    if path1 == path2:
+        yaml_file2 = output_dir / f"{path2.stem}-copy-kdes.yaml"
+
+        yaml_file2.write_bytes(yaml_file1.read_bytes())
+    else:
+        yaml_file2 = process_document(path2)
 
     return yaml_file1, yaml_file2, llm_outputs
 

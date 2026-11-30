@@ -169,11 +169,8 @@ def execute_hadolint_zip(zip_path, rules_file):
         encoding="utf-8"
     ).strip()
 
-    if rules_text == "NO DIFFERENCES FOUND":
+    if rules_text in ("NO DIFFERENCES FOUND", "NO MAPPING FOUND"):
         mapped_rules = None
-
-    elif rules_text == "NO MAPPING FOUND":
-        return pd.DataFrame(columns=REPORT_COLUMNS)
 
     else:
         mapped_rules = rules_text.splitlines()

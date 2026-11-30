@@ -163,3 +163,23 @@ bash run_comparisons.sh
 Additional executor implementation details are available in TASK3.md. Prompting techniques are documented in PROMPT.md.
 
 The original input documents, Dockerfile dataset, model weights, and generated benchmark outputs are maintained locally and excluded from the public source repository.
+
+### Automatic Testing After Git Pull
+
+GitHub Actions runs the project test suite on pushes and pull requests.
+
+Because GitHub Actions cannot directly observe local Git pull commands, the repository also includes local Git hooks for testing after successful merges and rebases.
+
+After cloning or forking the repository and activating the Python virtual environment, enable the hooks using:
+
+```bash
+git config --local core.hooksPath .githooks
+```
+
+The hooks automatically execute the project unit tests following applicable merge-based or rebase-based pulls.
+
+For pulls that do not result in a merge or rebase, run:
+
+```bash
+git pull && python -m pytest tests/ -v
+```

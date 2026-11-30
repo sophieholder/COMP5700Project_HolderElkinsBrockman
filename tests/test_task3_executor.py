@@ -275,3 +275,27 @@ def test_hadolint_batch_failure(caplog):
     assert results == []
     assert mock_run.call_count == 3
     assert "bad.Dockerfile" in caplog.text
+
+def test_zip_no_mapping_runs_all_rules(tmp_path):
+    import zipfile
+    from source.task3_executor import execute_hadolint_zip
+
+    zip_path = tmp_path / "dockerfiles.zip"
+
+    with zipfile.ZipFile(zip_path, "w") as archive:
+        archive.writestr(
+            "Dockerfile",
+            "FROM ubuntu:22.04\nRUN apt-get update\n"
+        )
+
+    rules_file = tmp_path / "mapped_rules.txt"
+
+    rules_file.write_text("NO MAPPING FOUND\n")
+    no_mapping = execute_hadolint_zip(zip_path, rules_file)
+
+    rules_file.write_text("NO DIFFERENCES FOUND\n")
+    no_differences = execute_hadolint_zip(zip_path, rules_file)
+
+    assert not no_mapping.empty
+    assert no_mapping.equals(no_differences)
+    assert "DL3009" in no_mapping["RULEID"].values
