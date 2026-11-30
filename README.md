@@ -39,3 +39,119 @@ Gemma models are gated on Hugging Face: accept the license on the model page and
 ```bash
 python -m pytest
 ```
+## Running the Complete Pipeline
+
+The project integrates three main components:
+
+- **Task 1 — Extractor:** Extracts key data elements and requirements from CIS Docker Benchmark PDFs using Gemma-3-1B and zero-shot, few-shot, and chain-of-thought prompting.
+- **Task 2 — Comparator:** Compares extracted YAML files to identify differences in element names and requirements.
+- **Task 3 — Executor:** Maps identified differences to Hadolint rules, analyzes Dockerfiles, and exports aggregated violations to CSV.
+
+### Prerequisites
+
+- Python 3.13
+- Hadolint 2.15.1
+- Hugging Face account with authorized access to `google/gemma-3-1b-it`
+- CIS Docker Benchmark PDF documents
+- Provided Dockerfile ZIP dataset
+
+### Installation
+
+```bash
+python -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+hf auth login
+```
+
+### Running the Program
+
+```bash
+python main.py input/docker-cis-v0.pdf input/docker-cis-v1.pdf dockerfiles.zip --output-dir outputs/example
+```
+
+For supported Apple Silicon systems, MPS acceleration is selected automatically.
+
+### Generated Outputs
+
+| File | Description |
+|---|---|
+| `*-kdes.yaml` | Extracted key data elements and requirements |
+| `llm_outputs.txt` | Raw prompts and model responses |
+| `element_differences.txt` | Differences in element names |
+| `requirement_differences.txt` | Differences in element requirements |
+| `mapped_rules.txt` | Selected Hadolint rule IDs |
+| `hadolint_results.csv` | Aggregated Dockerfile violations |
+| `scan_errors.log` | Runtime warnings and analysis failures |
+
+## Automated Testing
+
+Run the complete unit test suite:
+
+```bash
+python -m pytest tests/ -v
+```
+
+All 21 unit tests passed during local verification.
+
+GitHub Actions automatically executes the unit tests following repository pushes and pull requests.
+
+GitHub Actions cannot directly detect a local `git status` command. To provide equivalent local testing functionality, configure the following repository-specific alias:
+
+```bash
+git config --local alias.status-test '!git status && python -m pytest tests/ -v'
+```
+
+Execute:
+
+```bash
+git status-test
+```
+
+## Executable Distribution
+
+The application was packaged using PyInstaller and verified on Apple Silicon macOS.
+
+Build the executable using:
+
+```bash
+python -m PyInstaller --noconfirm --clean --onedir --name cis_analyzer --collect-all transformers --collect-all torch --collect-all accelerate main.py
+```
+
+Run the executable:
+
+```bash
+./dist/cis_analyzer/cis_analyzer input/docker-cis-v0.pdf input/docker-cis-v1.pdf dockerfiles.zip --output-dir outputs/example
+```
+
+The packaged executable requires Hadolint and access to the Gemma model or an existing local model cache.
+
+The executable was successfully tested using real Gemma inference and 1,000 Dockerfiles. The identical-document comparison produced 4,054 CSV rows and 5,910 violations, with an exit status of zero.
+
+## Final Benchmark Results
+
+All five required comparison scenarios were executed independently using the complete provided dataset of 397,567 Dockerfiles on November 30, 2026.
+
+| Comparison | CSV Rows | Total Violations | Runtime (Minutes) |
+|---|---:|---:|---:|
+| v0 vs. v1 | 477,866 | 572,330 | 39.56 |
+| v0 vs. v2 | 477,866 | 572,330 | 41.18 |
+| v1 vs. v2 | 477,866 | 572,330 | 37.83 |
+| v1 vs. v1 | 1,598,291 | 2,283,963 | 38.55 |
+| v2 vs. v2 | 1,598,291 | 2,283,963 | 38.48 |
+
+The three different-document comparisons mapped to DL3002, DL3020, DL3057, and DL3064.
+
+Both identical-document comparisons correctly reported no differences in element names or requirements and executed Hadolint using the configured all-rules analysis.
+
+The five benchmark scenarios can be reproduced using:
+
+```bash
+bash run_comparisons.sh
+```
+
+## Error Handling and Known Limitations
+
+- Two Dockerfiles consistently triggered an internal Hadolint 2.15.1 exception associated with rule DL3000. Recursive batch recovery isolated these files, recorded the failures, and allowed the remaining 397,565 files to be analyzed during each comparison.
+- Gemma occasionally generated invalid YAML. The extractor continued using valid responses from the other prompting techniques when available.
+- Gemma may paraphrase, omit, duplicate,
